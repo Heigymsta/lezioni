@@ -1,0 +1,48 @@
+name: Radio aktualisieren
+on:
+  schedule:
+    - cron: "23 13,17 * * 1-5"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  radio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Neueste RSI-Sendung suchen
+        run: |
+          python3 - <<'PY'
+          import re, json, html, datetime, urllib.request
+          BASE = "https://www.rsi.ch/rete-uno/programmi/informazione/notizie-in-lingua-facile"
+
+          def get(url):
+              req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (privater Sprachkurs)"})
+              text = urllib.request.urlopen(req, timeout=30).read().decode("utf-8", "replace")
+              return html.unescape(text.replace("\\/", "/").replace("\\u0026", "&"))
+
+          ids = list(dict.fromkeys(re.findall(r"Notizie-in-lingua-facile--(\d+)\.html", get(BASE))))
+          if not ids:
+              raise SystemExit("Keine Sendungen auf der Uebersichtsseite gefunden")
+          found = []
+          for i in ids[:5]:
+              page = BASE + "/Notizie-in-lingua-facile--" + i + ".html"
+              m = re.search(r"https://rsi-aod[^\"'<>\s\\]*?" + i + r"\.mp3[^\"'<>\s\\]*", get(page))
+              if m:
+                  ts = re.search(r"[?&]ts=(\d+)", m.group(0))
+                  found.append((int(ts.group(1)) if ts else 0, int(i), m.group(0), page))
+          if not found:
+              raise SystemExit("Keine Audiodatei gefunden")
+          ts, i, mp3, page = max(found)
+          day = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%d.%m.%Y") if ts else ""
+          json.dump({"id": i, "date": day, "mp3": mp3, "page": page}, open("radio.json", "w"))
+          print("Gefunden:", day, mp3)
+          PY
+      - name: Speichern, falls neu
+        run: |
+          git add radio.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "Radio aktualisiert"
+          git push
